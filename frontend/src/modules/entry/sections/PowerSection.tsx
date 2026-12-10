@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   Box, Button, Stack, TextField, Typography,
   Table, TableBody, TableCell, TableHead, TableRow,
@@ -16,6 +16,7 @@ import type { PowerMeterMaster } from '../../../shared/types/api.types'
 import dayjs from 'dayjs'
 import { ExcelUpload } from '../../../shared/components/ExcelUpload'
 import { usePowerExcelUpload } from '../hooks/usePowerExcelUpload'
+import { useExcelFillStore, emptySectionResult, fillField, findByName } from '../excelFillStore'
 
 interface Props { siteId: string; date: string }
 
@@ -69,7 +70,7 @@ function calcConsumption(
 
 export function PowerSection({ siteId, date }: Props) {
   const { data: masters      = [] } = usePowerMasters(siteId)
-  const { data: readings     = [] } = usePowerReadings(siteId, date, date)
+  const { data: readings     = [], isFetched: readingsFetched } = usePowerReadings(siteId, date, date)
   const { data: prevReadings = {} } = usePreviousPowerReadings(siteId, date)
   const save = useSavePowerReading()
 
@@ -100,8 +101,35 @@ export function PowerSection({ siteId, date }: Props) {
       ])
     )
 
-  const { register, handleSubmit, reset, watch, setValue, formState: { isDirty, isSubmitting } } =
+  const { register, handleSubmit, reset, watch, getValues, setValue, formState: { isDirty, isSubmitting } } =
     useForm<PowerFormValues>({ defaultValues: buildDefaults() })
+
+  // Excel review fill: applies the uploaded file to EMPTY initial/final fields only
+  const fill = useExcelFillStore(s => s.fill)
+  const reportSection = useExcelFillStore(s => s.reportSection)
+  const appliedFillId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!fill || fill.siteId !== siteId || fill.day.date !== date) return
+    if (masters.length === 0 || !readingsFetched || appliedFillId.current === fill.id) return
+    appliedFillId.current = fill.id
+    const result = emptySectionResult()
+    const get = (p: string) => String(getValues(p as never) ?? '')
+    const set = (p: string, v: string) => setValue(p as never, v as never, { shouldDirty: true })
+    for (const row of fill.day.meters) {
+      const meter = findByName(masters, m => m.meterName, row.name)
+      if (!meter) { result.unmatched.push(row.name); continue }
+      const isValue = meter.readingMode === 'VALUE'
+      // VALUE meters only use the closing reading; others also take the opening reading
+      if (!isValue) {
+        fillField({ getValue: get, setValue: set, result }, `${meter.meterId}.initial`, `${meter.meterName} initial`, String(row.initial))
+      }
+      fillField({ getValue: get, setValue: set, result }, `${meter.meterId}.final`, `${meter.meterName} final`, String(row.final))
+      if (meter.multiplier !== row.multiplier) {
+        result.notes.push(`${meter.meterName}: file multiplier ${row.multiplier} differs from site multiplier ${meter.multiplier}`)
+      }
+    }
+    reportSection('power', result)
+  }, [fill, siteId, date, masters, readingsFetched, getValues, setValue, reportSection])
 
   const { handleExcelData } = usePowerExcelUpload(masters, setValue)
 

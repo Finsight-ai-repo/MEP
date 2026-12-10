@@ -15,10 +15,10 @@
  *       ⑦ Incidents
  */
 
-import { useState } from 'react'
+import { useState, type DragEvent } from 'react'
 import {
   Accordion, AccordionDetails, AccordionSummary,
-  Box, Tab, Tabs, TextField, Typography, Chip,
+  Box, Button, Tab, Tabs, TextField, Typography, Chip,
 } from '@mui/material'
 import ExpandMoreIcon         from '@mui/icons-material/ExpandMore'
 import BatteryChargingFullIcon from '@mui/icons-material/BatteryChargingFull'
@@ -32,7 +32,8 @@ import SummarizeIcon          from '@mui/icons-material/Summarize'
 import { useSites }  from '../../shared/api/hooks'
 import { PageHeader } from '../../shared/components/PageHeader'
 import { HydrbExcelUpload } from '../../shared/components/HydrbExcelUpload'
-import { useHydrbExcelUpload } from './hooks/useHydrbExcelUpload'
+import { useExcelFillStore } from './excelFillStore'
+import { ExcelFillReview } from './ExcelFillReview'
 import dayjs          from 'dayjs'
 
 // ── section sub-components ────────────────────────────────────────────────────
@@ -67,7 +68,42 @@ export function DailyEntryPage() {
   const { data: sites = [], isLoading: sitesLoading } = useSites(true)
 
   const activeSite = sites[siteTabIndex]
-  const { handleHydrbData } = useHydrbExcelUpload()
+  const hydrbBIndex = sites.findIndex(s => s.siteCode === 'HYDRB.B')
+  const hydrbBSiteId = hydrbBIndex >= 0 ? sites[hydrbBIndex].siteId : undefined
+
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+  const startFill = useExcelFillStore(s => s.startFill)
+
+  const openUpload = (file: File | null) => {
+    setUploadFile(file)
+    setUploadOpen(true)
+  }
+
+  // Drop a HYDRB.B workbook anywhere on the page. Switches to the HYDRB.B tab first.
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    setDragActive(true)
+  }
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    setDragActive(false)
+    const file = event.dataTransfer.files?.[0]
+    if (!file) return
+    if (hydrbBIndex >= 0 && siteTabIndex !== hydrbBIndex) {
+      setSiteTabIndex(hydrbBIndex)
+      setExpanded('ups')
+    }
+    openUpload(file)
+  }
+
+  const handleFill = (day: Parameters<typeof startFill>[1]) => {
+    if (!hydrbBSiteId) return
+    startFill(hydrbBSiteId, day)
+  }
 
   const handleAccordion = (id: SectionId) =>
     setExpanded(prev => (prev === id ? false : id))
@@ -75,7 +111,12 @@ export function DailyEntryPage() {
   if (sitesLoading) return null
 
   return (
-    <Box>
+    <Box
+      onDragOver={handleDragOver}
+      onDragLeave={() => setDragActive(false)}
+      onDrop={handleDrop}
+      sx={dragActive ? { outline: 2, outlineStyle: 'dashed', outlineColor: 'primary.main', borderRadius: 2 } : undefined}
+    >
       <PageHeader
         title="Daily Entry"
         subtitle="Enter all site readings and activities for a given date"
@@ -112,15 +153,32 @@ export function DailyEntryPage() {
           />
         )}
         <Box sx={{ flex: 1 }} />
-        {activeSite?.siteCode === 'HYDRB.B' && (
-          <HydrbExcelUpload
-            onDataParsed={handleHydrbData}
-            buttonText="Upload HYDRB.B Excel"
-            buttonVariant="contained"
-            buttonSize="small"
-          />
+        {hydrbBSiteId && (
+          <Button
+            variant="contained"
+            size="small"
+            onClick={() => openUpload(null)}
+            sx={{ borderRadius: '8px' }}
+          >
+            Upload HYDRB.B Excel
+          </Button>
         )}
       </Box>
+
+      {hydrbBSiteId && (
+        <HydrbExcelUpload
+          open={uploadOpen}
+          file={uploadFile}
+          onPickFile={setUploadFile}
+          onClose={() => { setUploadOpen(false); setUploadFile(null) }}
+          onFill={handleFill}
+        />
+      )}
+
+      <ExcelFillReview
+        entryDate={entryDate}
+        onSwitchDate={setEntryDate}
+      />
 
       {/* ── Site Tabs ─────────────────────────────────────────────────────── */}
       <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
