@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+/* MEP design tokens. Components from 21st.dev / shadcn read these variables. */
+@theme {
+  --color-brand-50: #eef6ff;
+  --color-brand-100: #d9ebff;
+  --color-brand-500: #0b63ce;
+  --color-brand-600: #0a54b0;
+  --color-brand-700: #07458f;
+  --color-teal-500: #00a6a6;
+  --color-ink-900: #0b1b2e;
+  --color-ink-600: #4a5d73;
+  --color-ink-400: #8496aa;
+  --color-surface: #ffffff;
+  --color-canvas: #f2f6fb;
+  --font-sans: Inter, "Segoe UI", system-ui, sans-serif;
+  --radius-xl: 1.25rem;
+}
+
+@layer base {
+  :root {
+    --background: 210 33% 97%;
+    --foreground: 215 45% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 215 45% 12%;
+    --primary: 213 88% 42%;
+    --primary-foreground: 0 0% 100%;
+    --muted: 210 30% 95%;
+    --muted-foreground: 215 20% 40%;
+    --border: 214 32% 90%;
+    --ring: 213 88% 42%;
+  }
+}

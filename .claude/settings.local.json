@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(cd $env:TEMP\\\\mep-e2e; node e2e.mjs 2>&1 | Select -First 60)"
+    ]
+  }
+}
