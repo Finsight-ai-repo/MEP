@@ -31,4 +31,10 @@ create table if not exists daily_consumption_summary (
 create index if not exists idx_dcs_site_date
   on daily_consumption_summary(site_id, summary_date desc);
 
+-- Transformer readings entered directly in the summary (see migration 009).
+-- Added here so both a fresh database and one that ran an earlier 008 get them.
+alter table daily_consumption_summary
+  add column if not exists transformer1_consumption numeric(14,3),
+  add column if not exists transformer2_consumption numeric(14,3);
+
 commit;
