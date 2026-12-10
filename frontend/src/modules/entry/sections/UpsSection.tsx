@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   Box, Button, Stack, TextField, Typography,
   Table, TableBody, TableCell, TableHead, TableRow,
@@ -10,6 +10,7 @@ import { useForm } from 'react-hook-form'
 import { useUpsMasters, useUpsReadings, useSaveUpsReading } from '../../../shared/api/hooks'
 import { onGridKeyDown, handleGridPaste } from '../../../shared/grid/gridNav'
 import type { UpsMaster } from '../../../shared/types/api.types'
+import { useExcelFillStore, emptySectionResult, fillField, findByName } from '../excelFillStore'
 import dayjs from 'dayjs'
 
 interface Props { siteId: string; date: string }
@@ -46,7 +47,7 @@ type UpsFormValues = Record<string, { load: string; remarks: string }>
 
 export function UpsSection({ siteId, date }: Props) {
   const { data: masters = [] }  = useUpsMasters(siteId)
-  const { data: readings = [] } = useUpsReadings(siteId, date, date)
+  const { data: readings = [], isFetched: readingsFetched } = useUpsReadings(siteId, date, date)
   const save = useSaveUpsReading()
 
   const readingByUps = Object.fromEntries(readings.map(r => [r.upsId, r]))
@@ -64,8 +65,28 @@ export function UpsSection({ siteId, date }: Props) {
         },
       ])
     )
-  const { register, handleSubmit, reset, setValue, formState: { isDirty, isSubmitting } } =
+  const { register, handleSubmit, reset, getValues, setValue, formState: { isDirty, isSubmitting } } =
     useForm<UpsFormValues>({ defaultValues: buildDefaults() })
+
+  // Excel review fill: applies the uploaded file to EMPTY load fields only
+  const fill = useExcelFillStore(s => s.fill)
+  const reportSection = useExcelFillStore(s => s.reportSection)
+  const appliedFillId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!fill || fill.siteId !== siteId || fill.day.date !== date) return
+    if (masters.length === 0 || !readingsFetched || appliedFillId.current === fill.id) return
+    appliedFillId.current = fill.id
+    const result = emptySectionResult()
+    for (const row of fill.day.upsLoads) {
+      const unit = findByName(masters, m => m.upsName, row.name)
+      if (!unit) { result.unmatched.push(row.name); continue }
+      fillField(
+        { getValue: p => String(getValues(p as never) ?? ''), setValue: (p, v) => setValue(p as never, v as never, { shouldDirty: true }), result },
+        `${unit.upsId}.load`, `${unit.upsName} load (kW)`, String(row.loadKw),
+      )
+    }
+    reportSection('ups', result)
+  }, [fill, siteId, date, masters, readingsFetched, getValues, setValue, reportSection])
 
   // Excel-style paste: a value pasted into row N fills rows N, N+1, ...
   const handlePaste = (event: ClipboardEvent) =>

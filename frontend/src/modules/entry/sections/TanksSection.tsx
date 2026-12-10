@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   Box, Button, Stack, TextField, Typography, InputAdornment,
   Table, TableBody, TableCell, TableHead, TableRow,
@@ -8,6 +8,7 @@ import SaveIcon  from '@mui/icons-material/Save'
 import CheckIcon from '@mui/icons-material/Check'
 import { useForm } from 'react-hook-form'
 import { useTankMasters, useTankReadings, useSaveTankReading } from '../../../shared/api/hooks'
+import { useExcelFillStore, emptySectionResult, fillField, findByName } from '../excelFillStore'
 import dayjs from 'dayjs'
 
 interface Props { siteId: string; date: string }
@@ -29,7 +30,7 @@ function pctColor(pct: number) {
 
 export function TanksSection({ siteId, date }: Props) {
   const { data: masters = [] }  = useTankMasters(siteId)
-  const { data: readings = [] } = useTankReadings(siteId, date, date)
+  const { data: readings = [], isFetched: readingsFetched } = useTankReadings(siteId, date, date)
   const save = useSaveTankReading()
 
   const readingByTank = Object.fromEntries(readings.map(r => [r.tankId, r]))
@@ -53,10 +54,30 @@ export function TanksSection({ siteId, date }: Props) {
       ])
     )
 
-  const { register, handleSubmit, reset, watch, formState: { isDirty, isSubmitting } } =
+  const { register, handleSubmit, reset, watch, getValues, setValue, formState: { isDirty, isSubmitting } } =
     useForm<TankFormValues>({ defaultValues: buildDefaults() })
 
   useEffect(() => { reset(buildDefaults()) }, [date, siteId, readings.length])
+
+  // Excel review fill: applies the uploaded file to EMPTY status fields only
+  const fill = useExcelFillStore(s => s.fill)
+  const reportSection = useExcelFillStore(s => s.reportSection)
+  const appliedFillId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!fill || fill.siteId !== siteId || fill.day.date !== date) return
+    if (masters.length === 0 || !readingsFetched || appliedFillId.current === fill.id) return
+    appliedFillId.current = fill.id
+    const result = emptySectionResult()
+    for (const row of fill.day.tanks) {
+      const tank = findByName(masters, m => m.tankName, row.name)
+      if (!tank) { result.unmatched.push(row.name); continue }
+      fillField(
+        { getValue: p => String(getValues(p as never) ?? ''), setValue: (p, v) => setValue(p as never, v as never, { shouldDirty: true }), result },
+        `${tank.tankId}.statusPct`, `${tank.tankName} status %`, String(row.statusPct),
+      )
+    }
+    reportSection('tanks', result)
+  }, [fill, siteId, date, masters, readingsFetched, getValues, setValue, reportSection])
 
   const onSubmit = async (data: TankFormValues) => {
     const tasks = masters

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   Box, Button, Divider, Stack, TextField, Typography,
   Table, TableBody, TableCell, TableHead, TableRow,
@@ -20,6 +20,9 @@ import {
   usePowerMasters,
   useEquipmentMasters,
 } from '../../../shared/api/hooks'
+
+import { useExcelFillStore, emptySectionResult, fillField } from '../excelFillStore'
+import { CONSUMPTION_FIELDS, CONSUMPTION_LABELS } from '../../../shared/utils/hydrbBWorkbook'
 
 interface Props { siteId: string; date: string }
 
@@ -180,8 +183,8 @@ function SectionHeader({ label, color }: { label: string; color: string }) {
 // ── main component ────────────────────────────────────────────────────────────
 export function ConsumptionSection({ siteId, date }: Props) {
   const { data: upsReadings      = [] } = useUpsReadings(siteId, date, date)
-  const { data: saved            }      = useConsumptionSummary(siteId, date)
-  const { data: waterReadings    = [] } = useWaterReadings(siteId, date, date)
+  const { data: saved, isFetched: summaryFetched } = useConsumptionSummary(siteId, date)
+  const { data: waterReadings = [], isFetched: waterFetched } = useWaterReadings(siteId, date, date)
   const { data: powerReadings    = [] } = usePowerReadings(siteId, date, date)
   const { data: powerMasters     = [] } = usePowerMasters(siteId)
   const { data: equipmentMasters = [] } = useEquipmentMasters(siteId)
@@ -246,13 +249,34 @@ export function ConsumptionSection({ siteId, date }: Props) {
   })
 
   const {
-    register, handleSubmit, reset, watch,
+    register, handleSubmit, reset, watch, getValues, setValue,
     formState: { isDirty, isSubmitting },
   } = useForm<ConsumptionForm>({ defaultValues: buildDefaults() })
 
   useEffect(() => {
     reset(buildDefaults())
   }, [date, siteId, saved?.summaryId, existingWater?.waterId])
+
+  // Excel review fill: applies the uploaded file to EMPTY inputs only
+  const fill = useExcelFillStore(s => s.fill)
+  const reportSection = useExcelFillStore(s => s.reportSection)
+  const appliedFillId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!fill || fill.siteId !== siteId || fill.day.date !== date) return
+    if (appliedFillId.current === fill.id) return
+    // Wait for today's saved values so "empty" is judged against real data
+    if (!summaryFetched || !waterFetched) return
+    appliedFillId.current = fill.id
+    const result = emptySectionResult()
+    const get = (p: string) => String(getValues(p as never) ?? '')
+    const set = (p: string, v: string) => setValue(p as never, v as never, { shouldDirty: true })
+    for (const field of CONSUMPTION_FIELDS) {
+      const incoming = fill.day.consumption[field]
+      if (incoming === undefined) continue
+      fillField({ getValue: get, setValue: set, result }, field, CONSUMPTION_LABELS[field], String(incoming))
+    }
+    reportSection('consumption', result)
+  }, [fill, siteId, date, summaryFetched, waterFetched, getValues, setValue, reportSection])
 
   // ── live calculations (sheet formulas) ──────────────────────────────────────
   const t1Val = parseFloat(watch('transformer1Consumption') || '0') || 0

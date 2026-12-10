@@ -1,301 +1,168 @@
-import { useState, useRef } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import {
-  Button,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Alert,
-  Box,
-  Typography,
-  LinearProgress,
-  CircularProgress,
-  Stack,
-  IconButton,
-  List,
-  ListItem,
-  ListItemIcon,
-  ListItemText,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
+  IconButton, List, ListItem, ListItemText, Stack, Typography,
 } from '@mui/material'
-import UploadFileIcon from '@mui/icons-material/UploadFile'
-import CheckCircleIcon from '@mui/icons-material/CheckCircle'
-import ErrorIcon from '@mui/icons-material/Error'
 import CloseIcon from '@mui/icons-material/Close'
-import BoltIcon from '@mui/icons-material/Bolt'
-import BatteryChargingFullIcon from '@mui/icons-material/BatteryChargingFull'
-import OpacityIcon from '@mui/icons-material/Opacity'
-import MemoryIcon from '@mui/icons-material/Memory'
-import SummarizeIcon from '@mui/icons-material/Summarize'
-import { parseHydrbBExcel, type HydrbBData } from '../utils/hydrbExcelParser'
+import UploadFileIcon from '@mui/icons-material/UploadFile'
+import dayjs from 'dayjs'
+import { parseHydrbBWorkbook, type HydrbBDay } from '../utils/hydrbBWorkbook'
 
 interface HydrbExcelUploadProps {
-  onDataParsed: (data: HydrbBData) => void
-  buttonText?: string
-  buttonVariant?: 'text' | 'outlined' | 'contained'
-  buttonSize?: 'small' | 'medium' | 'large'
-  disabled?: boolean
+  open: boolean
+  file: File | null
+  onPickFile: (file: File) => void
+  onClose: () => void
+  /** Called with the parsed day when the employee confirms the fill */
+  onFill: (day: HydrbBDay) => void
 }
 
-export function HydrbExcelUpload({
-  onDataParsed,
-  buttonText = 'Upload HYDRB.B Excel',
-  buttonVariant = 'outlined',
-  buttonSize = 'medium',
-  disabled = false,
-}: HydrbExcelUploadProps) {
-  const [open, setOpen] = useState(false)
-  const [file, setFile] = useState<File | null>(null)
-  const [parsing, setParsing] = useState(false)
+/**
+ * HYDRB.B workbook upload dialog. Parses the file, shows what was read and any
+ * warnings, then hands the parsed day to the page, which fills the form for review.
+ * Nothing is saved here.
+ */
+export function HydrbExcelUpload({ open, file, onPickFile, onClose, onFill }: HydrbExcelUploadProps) {
+  const [day, setDay] = useState<HydrbBDay | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
-  const [parsedData, setParsedData] = useState<HydrbBData | null>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [parsing, setParsing] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
 
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = event.target.files?.[0]
-    if (!selectedFile) return
-
-    setFile(selectedFile)
-    setError(null)
-    setSuccess(false)
-    setParsedData(null)
-  }
-
-  const handleUpload = async () => {
-    if (!file) return
-
+  useEffect(() => {
+    if (!open || !file) return
+    let cancelled = false
     setParsing(true)
     setError(null)
+    setDay(null)
+    parseHydrbBWorkbook(file)
+      .then(result => { if (!cancelled) setDay(result) })
+      .catch((err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not read this file.')
+      })
+      .finally(() => { if (!cancelled) setParsing(false) })
+    return () => { cancelled = true }
+  }, [open, file])
 
-    try {
-      const data = await parseHydrbBExcel(file)
-      
-      setParsedData(data)
-      setSuccess(true)
-      onDataParsed(data)
-
-      // Auto-close after 3 seconds on success
-      setTimeout(() => {
-        handleClose()
-      }, 3000)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to parse HYDRB.B Excel file')
-      setSuccess(false)
-    } finally {
-      setParsing(false)
+  const pickFromEvent = (list: FileList | null | undefined) => {
+    const picked = list?.[0]
+    if (!picked) return
+    if (!/\.xlsx?$/i.test(picked.name)) {
+      setError('Please choose an Excel file (.xlsx or .xls).')
+      return
     }
+    onPickFile(picked)
+  }
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setDragOver(false)
+    pickFromEvent(event.dataTransfer.files)
   }
 
   const handleClose = () => {
-    setOpen(false)
-    setFile(null)
+    setDay(null)
     setError(null)
-    setSuccess(false)
-    setParsedData(null)
-    if (fileInputRef.current) {
-      fileInputRef.current.value = ''
-    }
-  }
-
-  const handleButtonClick = () => {
-    setOpen(true)
+    setParsing(false)
+    if (inputRef.current) inputRef.current.value = ''
+    onClose()
   }
 
   return (
-    <>
-      <Button
-        variant={buttonVariant}
-        size={buttonSize}
-        startIcon={<UploadFileIcon />}
-        onClick={handleButtonClick}
-        disabled={disabled}
-        sx={{ borderRadius: '8px' }}
-      >
-        {buttonText}
-      </Button>
+    <Dialog open={open} onClose={handleClose} maxWidth="sm" fullWidth>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Typography variant="h6" sx={{ fontWeight: 700 }}>Upload HYDRB.B Daily Report</Typography>
+        <IconButton size="small" onClick={handleClose} aria-label="Close">
+          <CloseIcon />
+        </IconButton>
+      </DialogTitle>
 
-      <Dialog open={open} onClose={handleClose} maxWidth="md" fullWidth>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Typography variant="h6" sx={{ fontWeight: 700 }}>
-            Upload HYDRB.B Daily Report
-          </Typography>
-          <IconButton size="small" onClick={handleClose}>
-            <CloseIcon />
-          </IconButton>
-        </DialogTitle>
-
-        <DialogContent>
-          <Stack spacing={2}>
-            {/* File Input */}
-            <Box>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".xlsx,.xls"
-                onChange={handleFileSelect}
-                style={{ display: 'none' }}
-                id="hydrb-excel-file-input"
-              />
-              <label htmlFor="hydrb-excel-file-input">
-                <Button
-                  variant="outlined"
-                  component="span"
-                  fullWidth
-                  sx={{
-                    height: 120,
-                    borderStyle: 'dashed',
-                    borderWidth: 2,
-                    borderRadius: '12px',
-                    '&:hover': {
-                      borderStyle: 'dashed',
-                      borderWidth: 2,
-                    },
-                  }}
-                >
-                  <Stack spacing={1} sx={{ alignItems: 'center' }}>
-                    <UploadFileIcon sx={{ fontSize: 40, opacity: 0.5 }} />
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {file ? file.name : 'Click to select HYDRB.B Excel file'}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      Supported: .xlsx, .xls
-                    </Typography>
-                  </Stack>
-                </Button>
-              </label>
-            </Box>
-
-            {/* File Info */}
-            {file && !parsing && !success && (
-              <Alert severity="info" sx={{ borderRadius: '8px' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {file.name}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  Size: {(file.size / 1024).toFixed(2)} KB
-                </Typography>
-              </Alert>
-            )}
-
-            {/* Parsing Progress */}
-            {parsing && (
-              <Box>
-                <Typography variant="body2" sx={{ mb: 1, fontWeight: 600 }}>
-                  Parsing HYDRB.B Excel file...
-                </Typography>
-                <LinearProgress />
-                <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-                  Extracting: Power meters, UPS, Tanks, Equipment, Consumption data...
-                </Typography>
-              </Box>
-            )}
-
-            {/* Success */}
-            {success && parsedData && (
-              <Alert severity="success" icon={<CheckCircleIcon />} sx={{ borderRadius: '8px' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-                  HYDRB.B Excel parsed successfully!
-                </Typography>
-                
-                <List dense>
-                  <ListItem>
-                    <ListItemIcon><BoltIcon color="primary" /></ListItemIcon>
-                    <ListItemText 
-                      primary={`${parsedData.transformers.length} Power Meters`}
-                      secondary={`${parsedData.consumptionSummary.totalPowerConsumption} kWh total`}
-                    />
-                  </ListItem>
-                  <ListItem>
-                    <ListItemIcon><BatteryChargingFullIcon color="primary" /></ListItemIcon>
-                    <ListItemText 
-                      primary={`${parsedData.upsData.length} UPS Units`}
-                      secondary="Load data extracted"
-                    />
-                  </ListItem>
-                  <ListItem>
-                    <ListItemIcon><OpacityIcon color="primary" /></ListItemIcon>
-                    <ListItemText 
-                      primary={`${parsedData.tanks.length} Water Tanks`}
-                      secondary={`${parsedData.consumptionSummary.totalWaterConsumption} kL total`}
-                    />
-                  </ListItem>
-                  <ListItem>
-                    <ListItemIcon><MemoryIcon color="primary" /></ListItemIcon>
-                    <ListItemText 
-                      primary={`${parsedData.equipment.length} Equipment`}
-                      secondary="Status data extracted"
-                    />
-                  </ListItem>
-                  <ListItem>
-                    <ListItemIcon><SummarizeIcon color="primary" /></ListItemIcon>
-                    <ListItemText 
-                      primary="Consumption Summary"
-                      secondary={`DG: ${parsedData.consumptionSummary.dgRunHours}hrs, HSD: ${parsedData.consumptionSummary.hsdConsumption}L`}
-                    />
-                  </ListItem>
-                </List>
-
-                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-                  All sections will be auto-filled in 3 seconds...
-                </Typography>
-              </Alert>
-            )}
-
-            {/* Error */}
-            {error && (
-              <Alert severity="error" icon={<ErrorIcon />} sx={{ borderRadius: '8px' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {error}
-                </Typography>
-                <Typography variant="caption" sx={{ mt: 1, display: 'block' }}>
-                  Please ensure you're uploading the correct HYDRB.B daily report format.
-                </Typography>
-              </Alert>
-            )}
-
-            {/* Instructions */}
-            {!file && !parsing && !success && (
-              <Alert severity="info" sx={{ borderRadius: '8px' }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>
-                  HYDRB.B Daily Report Format:
-                </Typography>
-                <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>
-                  ✓ HT Feeders section
-                </Typography>
-                <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>
-                  ✓ Tanks section (capacity & level)
-                </Typography>
-                <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>
-                  ✓ Equipment status
-                </Typography>
-                <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>
-                  ✓ Transformer readings (initial, final, MF)
-                </Typography>
-                <Typography variant="caption" component="div" sx={{ mb: 0.5 }}>
-                  ✓ UPS data (load, observations)
-                </Typography>
-                <Typography variant="caption" component="div">
-                  ✓ Daily consumption summary
-                </Typography>
-              </Alert>
-            )}
-          </Stack>
-        </DialogContent>
-
-        <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={handleClose} disabled={parsing}>
-            Cancel
-          </Button>
-          <Button
-            variant="contained"
-            onClick={handleUpload}
-            disabled={!file || parsing || success}
-            startIcon={parsing ? <CircularProgress size={16} /> : <UploadFileIcon />}
+      <DialogContent>
+        <Stack spacing={2}>
+          <Box
+            onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={handleDrop}
+            onClick={() => inputRef.current?.click()}
+            sx={{
+              border: 2, borderStyle: 'dashed', borderRadius: 2, p: 3, textAlign: 'center',
+              cursor: 'pointer', borderColor: dragOver ? 'primary.main' : 'divider',
+              bgcolor: dragOver ? 'action.hover' : 'transparent',
+            }}
           >
-            {parsing ? 'Parsing...' : 'Parse & Fill All Sections'}
-          </Button>
-        </DialogActions>
-      </Dialog>
-    </>
+            <UploadFileIcon sx={{ fontSize: 36, color: 'primary.main' }} />
+            <Typography sx={{ fontWeight: 700 }}>Drop the HYDRB.B .xlsx here, or click to choose</Typography>
+            <Typography variant="caption" color="text.secondary">
+              Nothing is saved. The form is filled for you to review.
+            </Typography>
+            <input
+              ref={inputRef}
+              type="file"
+              accept=".xlsx,.xls"
+              hidden
+              onChange={e => pickFromEvent(e.target.files)}
+            />
+          </Box>
+
+          {parsing && <Alert severity="info">Reading {file?.name}…</Alert>}
+          {error && <Alert severity="error">{error}</Alert>}
+
+          {day && (
+            <>
+              <Alert severity="success">
+                Read <strong>{day.fileName}</strong> for <strong>{dayjs(day.date).format('DD MMM YYYY')}</strong>.
+              </Alert>
+              <List dense disablePadding>
+                <ListItem disableGutters>
+                  <ListItemText primary="UPS loads" secondary={`${day.upsLoads.length} units`} />
+                </ListItem>
+                <ListItem disableGutters>
+                  <ListItemText primary="Tank levels" secondary={`${day.tanks.length} tanks`} />
+                </ListItem>
+                <ListItem disableGutters>
+                  <ListItemText primary="Equipment status" secondary={`${day.equipment.length} categories`} />
+                </ListItem>
+                <ListItem disableGutters>
+                  <ListItemText primary="Power meters" secondary={`${day.meters.length} feeders`} />
+                </ListItem>
+                <ListItem disableGutters>
+                  <ListItemText
+                    primary="Consumption summary"
+                    secondary={`${Object.keys(day.consumption).length} values`}
+                  />
+                </ListItem>
+                <ListItem disableGutters>
+                  <ListItemText
+                    primary="Works"
+                    secondary={day.works ? 'Works text found for this date' : 'No works logged for this date'}
+                  />
+                </ListItem>
+              </List>
+              {day.warnings.length > 0 && (
+                <Alert severity="warning">
+                  <Typography variant="body2" sx={{ fontWeight: 700, mb: 0.5 }}>
+                    {day.warnings.length} thing{day.warnings.length === 1 ? '' : 's'} to check
+                  </Typography>
+                  <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                    {day.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                  </Box>
+                </Alert>
+              )}
+            </>
+          )}
+        </Stack>
+      </DialogContent>
+
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={handleClose}>Cancel</Button>
+        <Button
+          variant="contained"
+          disabled={!day || parsing}
+          onClick={() => { if (day) { onFill(day); handleClose() } }}
+        >
+          Fill form for review
+        </Button>
+      </DialogActions>
+    </Dialog>
   )
 }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import {
   Box, Button, Stack, Typography,
   Table, TableBody, TableCell, TableHead, TableRow,
@@ -10,6 +10,7 @@ import { useForm, Controller } from 'react-hook-form'
 import { useEquipmentMasters, useEquipmentStatuses, useSaveEquipmentStatus } from '../../../shared/api/hooks'
 import type { EquipmentMaster, EquipmentStatus } from '../../../shared/types/api.types'
 import dayjs from 'dayjs'
+import { useExcelFillStore, emptySectionResult, fillField, findByName } from '../excelFillStore'
 
 interface Props { siteId: string; date: string }
 
@@ -44,7 +45,7 @@ type EquipFormValues = Record<string, { status: string; remarks: string }>
 
 export function EquipmentSection({ siteId, date }: Props) {
   const { data: masters  = [] } = useEquipmentMasters(siteId)
-  const { data: statuses = [] } = useEquipmentStatuses(siteId, date, date)
+  const { data: statuses = [], isFetched: statusesFetched } = useEquipmentStatuses(siteId, date, date)
   const save = useSaveEquipmentStatus()
 
   const equipList = masters as EquipmentMaster[]
@@ -70,12 +71,44 @@ export function EquipmentSection({ siteId, date }: Props) {
       ])
     )
 
-  const { control, register, handleSubmit, reset, formState: { isDirty, isSubmitting } } =
+  const { control, register, handleSubmit, reset, getValues, setValue, formState: { isDirty, isSubmitting } } =
     useForm<EquipFormValues>({ defaultValues: buildDefaults() })
 
   // Reset whenever the masters or saved statuses change (not just on length),
   // so the Select never holds an undefined value after data loads.
   useEffect(() => { reset(buildDefaults()) }, [date, siteId, equipList.length, statusList.length])
+
+  // Excel review fill: a status counts as empty when nothing is saved for the day yet
+  const fill = useExcelFillStore(s => s.fill)
+  const reportSection = useExcelFillStore(s => s.reportSection)
+  const appliedFillId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!fill || fill.siteId !== siteId || fill.day.date !== date) return
+    if (equipList.length === 0 || !statusesFetched || appliedFillId.current === fill.id) return
+    appliedFillId.current = fill.id
+    const result = emptySectionResult()
+    const get = (p: string) => String(getValues(p as never) ?? '')
+    const set = (p: string, v: string) => setValue(p as never, v as never, { shouldDirty: true })
+    for (const row of fill.day.equipment) {
+      // Match by type code first, then by name, since seeded type codes vary between sites
+      const master = equipList.find(e => e.equipment_type === row.equipmentType)
+        ?? findByName(equipList, e => e.equipment_name, row.category)
+      const label = `${row.category} status`
+      if (!master) { result.unmatched.push(row.category); continue }
+      if (!(STATUS_OPTIONS as readonly string[]).includes(row.status)) {
+        result.notes.push(`${label}: file value "${row.status}" is not a status this app accepts`)
+        continue
+      }
+      const saved = statusByEquip[master.equipment_id]?.status
+      fillField(
+        { getValue: get, setValue: set, result },
+        `${master.equipment_id}.status`, label, row.status,
+        // Empty = nothing saved for today yet, so the default NORMAL does not block the fill
+        saved ?? '',
+      )
+    }
+    reportSection('equipment', result)
+  }, [fill, siteId, date, equipList, statusList, statusesFetched, getValues, setValue, reportSection])
 
   const onSubmit = async (data: EquipFormValues) => {
     await Promise.all(

@@ -10,7 +10,7 @@
  *   Leading serial number stripped from description.
  */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Box, Button, Stack, TextField, Typography, Chip,
   Table, TableBody, TableCell, TableHead, TableRow,
@@ -24,6 +24,7 @@ import ClearIcon        from '@mui/icons-material/Clear'
 import { useWorks, useCreateWork } from '../../../shared/api/hooks'
 import type { DailyWork } from '../../../shared/types/api.types'
 import dayjs from 'dayjs'
+import { useExcelFillStore, emptySectionResult } from '../excelFillStore'
 
 interface Props { siteId: string; date: string }
 
@@ -70,11 +71,42 @@ export function WorksSection({ siteId, date }: Props) {
   const [saveError, setSaveError] = useState('')
   const [saved,     setSaved]     = useState(false)
 
-  const { data: worksData, refetch } = useWorks({
+  const { data: worksData, refetch, isFetched: worksFetched } = useWorks({
     siteId, dateFrom: date, dateTo: date, page: 1, limit: 200,
   })
   const createWork = useCreateWork()
   const works      = (worksData?.data ?? []) as DailyWork[]
+
+  // Excel review fill: puts the file's works text into the preview for review.
+  // Never overwrites: if works are already saved or text is typed, it is a conflict.
+  const fill = useExcelFillStore(s => s.fill)
+  const reportSection = useExcelFillStore(s => s.reportSection)
+  const appliedFillId = useRef<number | null>(null)
+  useEffect(() => {
+    if (!fill || fill.siteId !== siteId || fill.day.date !== date) return
+    if (!worksFetched || appliedFillId.current === fill.id) return
+    appliedFillId.current = fill.id
+    const result = emptySectionResult()
+    const incoming = fill.day.works
+    if (!incoming) {
+      result.notes.push('The file has no works logged for this date')
+    } else if (works.length > 0 || rawText.trim() !== '') {
+      result.conflicts.push({
+        field: 'Works & Maintenance',
+        current: works.length > 0
+          ? `${works.length} work entr${works.length === 1 ? 'y' : 'ies'} already saved`
+          : 'Text already typed in this section',
+        incoming: incoming.length > 160 ? `${incoming.slice(0, 160)}…` : incoming,
+      })
+    } else {
+      setRawText(incoming)
+      setPreview(parseActivities(incoming))
+      setSaveError('')
+      setSaved(false)
+      result.filled.push('Works text (review the preview, then save)')
+    }
+    reportSection('works', result)
+  }, [fill, siteId, date, worksFetched, works.length, rawText, reportSection])
 
   // ── generate preview ────────────────────────────────────────────────────────
   const handlePreview = () => {
